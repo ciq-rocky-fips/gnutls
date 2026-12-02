@@ -36,6 +36,7 @@
 #include "../ecc.h"
 #include "../algorithms.h"
 #include "pk.h"
+#include "fips.h"
 
 static int key_share_recv_params(gnutls_session_t session, const uint8_t *data,
 				 size_t data_size);
@@ -57,6 +58,85 @@ const hello_ext_entry_st ext_mod_key_share = {
 	.deinit_func = NULL,
 	.cannot_be_overriden = 1
 };
+
+typedef int (*key_share_single_func)(gnutls_session_t session,
+				     const gnutls_group_entry_st *group,
+				     gnutls_buffer_st *buffer);
+
+#ifdef ENABLE_FIPS140
+/* Returns true if @component is the X25519 component of a hybrid
+ * group @parent whose first component is ML-KEM, e.g.,
+ * X25519-MLKEM768.
+ *
+ * Such a hybrid is treated as FIPS approved: the shared secret is
+ * Z' = Z || T, where Z is the ML-KEM shared secret (the approved
+ * component, which must come first) and T is the X25519 shared secret
+ * (non-approved auxiliary secret), combined through the approved
+ * TLS 1.3 key schedule, as permitted by SP 800-56C Rev. 2 and
+ * SP 800-227.
+ */
+static bool is_fips_hybrid_aux_component(const gnutls_group_entry_st *parent,
+					 const gnutls_group_entry_st *component)
+{
+	const gnutls_group_entry_st *first;
+
+	if (parent == component || parent->ids[0] == GNUTLS_GROUP_INVALID)
+		return false;
+
+	if (component->pk != GNUTLS_PK_ECDH_X25519)
+		return false;
+
+	first = _gnutls_id_to_group(parent->ids[0]);
+	if (first == NULL || first == component)
+		return false;
+
+	return first->pk == GNUTLS_PK_MLKEM768 ||
+	       first->pk == GNUTLS_PK_MLKEM1024;
+}
+#endif
+
+/* Runs @func for a single (possibly hybrid component) group.  When
+ * @group is the X25519 auxiliary component of an ML-KEM based hybrid,
+ * the operation is run under a temporary FIPS service indicator
+ * context, so that the non-approved X25519 key generation and
+ * derivation do not mark the whole hybrid key exchange as
+ * non-approved.  An error state in the temporary context is forwarded
+ * to the caller's context, subject to the usual state transition
+ * rules (i.e., the same outcome as if the operation had been run
+ * directly in the caller's context). */
+static int key_share_single(gnutls_session_t session,
+			    const gnutls_group_entry_st *parent,
+			    const gnutls_group_entry_st *group,
+			    gnutls_buffer_st *buffer,
+			    key_share_single_func func)
+{
+#ifdef ENABLE_FIPS140
+	if (_gnutls_fips_mode_enabled() &&
+	    is_fips_hybrid_aux_component(parent, group)) {
+		gnutls_fips140_context_st context = GNUTLS_FIPS140_CONTEXT_INIT;
+		int ret, ret2;
+
+		ret = gnutls_fips140_push_context(&context);
+		if (ret < 0)
+			return gnutls_assert_val(ret);
+
+		ret = func(session, group, buffer);
+
+		ret2 = gnutls_fips140_pop_context();
+
+		if (context.state == GNUTLS_FIPS140_OP_ERROR)
+			_gnutls_switch_fips_state(GNUTLS_FIPS140_OP_ERROR);
+
+		if (ret < 0)
+			return gnutls_assert_val(ret);
+		if (ret2 < 0)
+			return gnutls_assert_val(ret2);
+
+		return 0;
+	}
+#endif
+	return func(session, group, buffer);
+}
 
 static int client_gen_key_share_single(gnutls_session_t session,
 				       const gnutls_group_entry_st *group,
@@ -253,7 +333,8 @@ static int client_gen_key_share(gnutls_session_t session,
 		return gnutls_assert_val(ret);
 
 	for (size_t i = 0; groups[i]; i++) {
-		ret = client_gen_key_share_single(session, groups[i], extdata);
+		ret = key_share_single(session, group, groups[i], extdata,
+				       client_gen_key_share_single);
 		if (ret < 0)
 			return gnutls_assert_val(ret);
 	}
@@ -374,7 +455,8 @@ static int server_gen_key_share(gnutls_session_t session,
 		return gnutls_assert_val(ret);
 
 	for (size_t i = 0; groups[i]; i++) {
-		ret = server_gen_key_share_single(session, groups[i], extdata);
+		ret = key_share_single(session, group, groups[i], extdata,
+				       server_gen_key_share_single);
 		if (ret < 0)
 			return gnutls_assert_val(ret);
 	}
@@ -620,7 +702,8 @@ static int server_use_key_share(gnutls_session_t session,
 		return gnutls_assert_val(ret);
 
 	for (size_t i = 0; groups[i]; i++) {
-		ret = server_use_key_share_single(session, groups[i], &buffer);
+		ret = key_share_single(session, group, groups[i], &buffer,
+				       server_use_key_share_single);
 		if (ret < 0)
 			return gnutls_assert_val(ret);
 	}
@@ -808,7 +891,8 @@ static int client_use_key_share(gnutls_session_t session,
 		return gnutls_assert_val(ret);
 
 	for (size_t i = 0; groups[i]; i++) {
-		ret = client_use_key_share_single(session, groups[i], &buffer);
+		ret = key_share_single(session, group, groups[i], &buffer,
+				       client_use_key_share_single);
 		if (ret < 0)
 			return gnutls_assert_val(ret);
 	}
