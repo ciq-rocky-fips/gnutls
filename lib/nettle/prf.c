@@ -21,6 +21,7 @@
  */
 
 #include "gnutls_int.h"
+#include "fips.h"
 #include "int/tls1-prf.h"
 #include <nettle/hmac.h>
 #if ENABLE_GOST
@@ -50,6 +51,12 @@ int _gnutls_prf_raw(gnutls_mac_algorithm_t mac, size_t master_size,
 		    char *out)
 {
 	int ret;
+
+	/* No key derivation and no derived key output while the
+	 * library is in the error state. All TLS 1.0-1.2 PRF uses
+	 * (master secret, key block, Finished, exporters) go through
+	 * this function. */
+	FAIL_IF_LIB_ERROR;
 
 	switch (mac) {
 	case GNUTLS_MAC_MD5_SHA1:
