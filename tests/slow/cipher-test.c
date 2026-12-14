@@ -57,6 +57,10 @@ int main(int argc, char **argv)
 	if (gnutls_pk_self_test(GNUTLS_SELF_TEST_FLAG_ALL, 0) < 0)
 		return 1;
 
+	/* TLS 1.3 key schedule (TLS 1.3 KDF) */
+	if (gnutls_tlsprf13_self_test() < 0)
+		return 1;
+
 	gnutls_global_deinit();
 	return 0;
 }

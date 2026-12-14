@@ -66,27 +66,44 @@ int _tls13_init_secret2(const mac_entry_st *prf, const uint8_t *psk,
 				out);
 }
 
-/* HKDF-Extract(Prev-Secret, key) */
-int _tls13_update_secret(gnutls_session_t session, const uint8_t *key,
-			 size_t key_size)
+/* HKDF-Extract(Prev-Secret, key)
+ *
+ * The previous secret (of @secret_size bytes) in @secret is used as the
+ * salt and is replaced in place by the extracted secret.
+ */
+int _tls13_update_secret2(const mac_entry_st *prf, const uint8_t *key,
+			  size_t key_size, uint8_t secret[MAX_HASH_SIZE],
+			  size_t secret_size)
 {
 	gnutls_datum_t _key;
 	gnutls_datum_t salt;
 	int ret;
 
+	if (unlikely(prf == NULL))
+		return gnutls_assert_val(GNUTLS_E_INTERNAL_ERROR);
+
 	_key.data = (void *)key;
 	_key.size = key_size;
-	salt.data = (void *)session->key.proto.tls13.temp_secret;
-	salt.size = session->key.proto.tls13.temp_secret_size;
+	salt.data = (void *)secret;
+	salt.size = secret_size;
 
-	ret = _gnutls_hkdf_extract(session->security_parameters.prf->id, &_key,
-				   &salt, session->key.proto.tls13.temp_secret);
+	ret = _gnutls_hkdf_extract(prf->id, &_key, &salt, secret);
 	if (ret < 0)
 		_gnutls_switch_fips_state(GNUTLS_FIPS140_OP_ERROR);
 	else
 		_gnutls_switch_fips_state(GNUTLS_FIPS140_OP_APPROVED);
 
 	return ret;
+}
+
+/* HKDF-Extract(Prev-Secret, key) */
+int _tls13_update_secret(gnutls_session_t session, const uint8_t *key,
+			 size_t key_size)
+{
+	return _tls13_update_secret2(
+		session->security_parameters.prf, key, key_size,
+		session->key.proto.tls13.temp_secret,
+		session->key.proto.tls13.temp_secret_size);
 }
 
 /* Derive-Secret(Secret, Label, Messages) */
