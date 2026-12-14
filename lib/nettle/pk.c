@@ -856,6 +856,15 @@ static int ml_kem_generate_keypair(gnutls_pk_algorithm_t algo,
 
 	ret = lc_kyber_keypair(&pk, &sk, lc_seeded_rng, type);
 	if (ret < 0) {
+#ifdef ENABLE_FIPS140
+		/* In FIPS mode leancrypto runs its pair-wise
+		 * consistency test inside lc_kyber_keypair(); a PCT
+		 * failure (shared secret mismatch) must put the module
+		 * into the error state.
+		 */
+		if (_gnutls_fips_mode_enabled())
+			_gnutls_switch_lib_state(LIB_STATE_ERROR);
+#endif
 		ret = gnutls_assert_val(GNUTLS_E_PK_GENERATION_ERROR);
 		goto cleanup;
 	}
@@ -1737,9 +1746,24 @@ static int ml_dsa_generate_keypair(gnutls_pk_algorithm_t algo,
 	if (type == LC_DILITHIUM_UNKNOWN)
 		return gnutls_assert_val(GNUTLS_E_UNKNOWN_PK_ALGORITHM);
 
+	/* Reject invalid caller input before key generation, so that
+	 * a failure of lc_dilithium_keypair_from_seed() below can only
+	 * be an internal failure (including the leancrypto PCT).
+	 */
+	if (raw_seed->data == NULL || raw_seed->size != 32)
+		return gnutls_assert_val(GNUTLS_E_INVALID_REQUEST);
+
 	ret = lc_dilithium_keypair_from_seed(&pk, &sk, raw_seed->data,
 					     raw_seed->size, type);
 	if (ret < 0) {
+#ifdef ENABLE_FIPS140
+		/* In FIPS mode leancrypto runs its pair-wise
+		 * consistency test inside the key generation; a PCT
+		 * failure must put the module into the error state.
+		 */
+		if (_gnutls_fips_mode_enabled())
+			_gnutls_switch_lib_state(LIB_STATE_ERROR);
+#endif
 		ret = gnutls_assert_val(GNUTLS_E_PK_GENERATION_ERROR);
 		goto cleanup;
 	}
@@ -3456,12 +3480,50 @@ static int pct_test(gnutls_pk_algorithm_t algo,
 	case GNUTLS_PK_ECDH_X448:
 		break;
 	case GNUTLS_PK_MLKEM768:
-	case GNUTLS_PK_MLKEM1024:
+	case GNUTLS_PK_MLKEM1024: {
+		gnutls_datum_t ss1 = { NULL, 0 };
+		gnutls_datum_t ss2 = { NULL, 0 };
+
+		/* Pair-wise consistency test for ML-KEM, as required
+		 * by FIPS 140-3 IG 10.3.A: encapsulate against the
+		 * newly generated encapsulation key, decapsulate the
+		 * resulting ciphertext with the decapsulation key,
+		 * and compare the two shared secrets.  This is done
+		 * exactly once; any failure, including a shared
+		 * secret mismatch, puts the library in the error
+		 * state (see cleanup below).
+		 */
 		if (!ml_kem_exists(algo)) {
 			ret = gnutls_assert_val(GNUTLS_E_UNKNOWN_PK_ALGORITHM);
 			goto cleanup;
 		}
+
+		ret = ml_kem_encaps(algo, &sig, &ss1, &params->raw_pub);
+		if (ret < 0) {
+			ret = gnutls_assert_val(GNUTLS_E_PK_GENERATION_ERROR);
+			goto mlkem_cleanup;
+		}
+
+		ret = ml_kem_decaps(algo, &ss2, &sig, &params->raw_priv);
+		if (ret < 0) {
+			ret = gnutls_assert_val(GNUTLS_E_PK_GENERATION_ERROR);
+			goto mlkem_cleanup;
+		}
+
+		if (ss1.size == 0 || ss1.size != ss2.size ||
+		    gnutls_memcmp(ss1.data, ss2.data, ss1.size) != 0) {
+			ret = gnutls_assert_val(GNUTLS_E_PK_GENERATION_ERROR);
+			goto mlkem_cleanup;
+		}
+
+		ret = 0;
+	mlkem_cleanup:
+		_gnutls_free_key_datum(&ss1);
+		_gnutls_free_key_datum(&ss2);
+		if (ret < 0)
+			goto cleanup;
 		break;
+	}
 	default:
 		ret = gnutls_assert_val(GNUTLS_E_UNKNOWN_PK_ALGORITHM);
 		goto cleanup;
