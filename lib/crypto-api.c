@@ -2086,6 +2086,12 @@ void gnutls_aead_cipher_deinit(gnutls_aead_cipher_hd_t handle)
 int _gnutls_hkdf_extract(gnutls_mac_algorithm_t mac, const gnutls_datum_t *key,
 			 const gnutls_datum_t *salt, void *output)
 {
+	/* No key derivation and no derived key output while the
+	 * library is in the error state. This is checked here, before
+	 * dispatching to the KDF backend, so that it covers both the
+	 * public API and the internal TLS 1.3 key schedule. */
+	FAIL_IF_LIB_ERROR;
+
 	/* MD5 is only allowed internally for TLS */
 	if (!is_mac_algo_allowed(mac)) {
 		_gnutls_switch_fips_state(GNUTLS_FIPS140_OP_ERROR);
@@ -2133,6 +2139,10 @@ int gnutls_hkdf_extract(gnutls_mac_algorithm_t mac, const gnutls_datum_t *key,
 int _gnutls_hkdf_expand(gnutls_mac_algorithm_t mac, const gnutls_datum_t *key,
 			const gnutls_datum_t *info, void *output, size_t length)
 {
+	/* No key derivation and no derived key output while the
+	 * library is in the error state (see _gnutls_hkdf_extract()). */
+	FAIL_IF_LIB_ERROR;
+
 	/* MD5 is only allowed internally for TLS */
 	if (!is_mac_algo_allowed(mac)) {
 		_gnutls_switch_fips_state(GNUTLS_FIPS140_OP_ERROR);
@@ -2199,6 +2209,13 @@ int gnutls_pbkdf2(gnutls_mac_algorithm_t mac, const gnutls_datum_t *key,
 {
 	int ret;
 	bool not_approved = false;
+
+	/* No key derivation and no derived key output while the
+	 * library is in the error state. */
+	if (HAVE_LIB_ERROR()) {
+		_gnutls_switch_fips_state(GNUTLS_FIPS140_OP_ERROR);
+		return gnutls_assert_val(GNUTLS_E_LIB_IN_ERROR_STATE);
+	}
 
 	/* MD5 is only allowed internally for TLS */
 	if (!is_mac_algo_allowed(mac)) {
