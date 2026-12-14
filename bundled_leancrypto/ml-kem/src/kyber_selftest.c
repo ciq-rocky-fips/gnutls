@@ -45,10 +45,19 @@ static int _kyber_kem_keygen_selftest(
 		struct lc_kyber_sk sk;
 	};
 	char str[35];
+	int ret;
 	LC_DECLARE_MEM(ws, struct workspace, sizeof(uint64_t));
 	LC_SELFTEST_DRNG_CTX_ON_STACK(selftest_rng);
 
-	_lc_kyber_keypair(&ws->pk, &ws->sk, selftest_rng);
+	/*
+	 * In FIPS mode the key generation includes the pair-wise consistency
+	 * test. A failing key generation - including a PCT failure - is a
+	 * self-test failure and must not be ignored.
+	 */
+	ret = _lc_kyber_keypair(&ws->pk, &ws->sk, selftest_rng);
+	(void)ret;
+	assert(!ret);
+
 	snprintf(str, sizeof(str), "%s PK", impl);
 	lc_compare_selftest(ws->pk.pk, kyber_testvectors[0].pk.pk,
 			    LC_CRYPTO_PUBLICKEYBYTES, str);

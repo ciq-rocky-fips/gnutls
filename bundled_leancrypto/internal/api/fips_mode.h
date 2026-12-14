@@ -20,6 +20,8 @@
 #ifndef FIPS_MODE_H
 #define FIPS_MODE_H
 
+#include "ext_headers.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -31,17 +33,27 @@ extern "C" {
  */
 int fips140_mode_enabled(void);
 
+/*
+ * Pairwise consistency test (PCT) in FIPS 140 mode.
+ *
+ * FIPS 140-3 IG 10.3.A requires that a PCT failure causes the module to
+ * enter an error state. The PCT is therefore executed exactly once on the
+ * newly generated key pair: a failure must not be retried (a later success
+ * on the same key pair would otherwise mask the earlier failure), and the
+ * failure must not depend on assert(), which is compiled out with NDEBUG.
+ *
+ * The PCT functions return 0 on success and a nonzero value on failure
+ * (for example lc_memcmp_secure() returns a positive value on mismatch).
+ * Any nonzero value is reported to the caller as a negative error so that
+ * the CKINT() checks of the key generation and the calling application
+ * (which enters its error state) detect the failure.
+ */
 #define FIPS140_PCT_LOOP(func)                                                 \
 	if (fips140_mode_enabled()) {                                          \
-		unsigned int __i;                                              \
-		int __ret;                                                     \
+		int __ret = func;                                              \
                                                                                \
-		for (__i = 0; __i < 5; __i++) {                                \
-			__ret = func;                                          \
-			if (!__ret)                                            \
-				return __ret;                                  \
-		}                                                              \
-		assert(0);                                                     \
+		if (__ret)                                                     \
+			return (__ret < 0) ? __ret : -EFAULT;                  \
 	}
 
 #ifdef __cplusplus

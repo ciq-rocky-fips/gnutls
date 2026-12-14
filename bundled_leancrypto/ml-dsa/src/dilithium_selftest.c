@@ -51,10 +51,22 @@ static int _dilithium_keypair_tester(
 	char str[25];
 	const struct dilithium_rejection_testvector *tc =
 		&dilithium_rejection_testvectors[0];
+	int ret;
 	LC_DECLARE_MEM(ws, struct workspace, sizeof(uint64_t));
 
-	_lc_dilithium_keypair_from_seed(&ws->pk, &ws->sk, tc->seed,
-					sizeof(tc->seed));
+	/*
+	 * In FIPS mode the key generation includes the pair-wise consistency
+	 * test. A failing key generation - including a PCT failure - is a
+	 * self-test failure and must not be ignored; the caller turns the
+	 * error return into a self-test failure.
+	 */
+	ret = _lc_dilithium_keypair_from_seed(&ws->pk, &ws->sk, tc->seed,
+					      sizeof(tc->seed));
+	if (ret) {
+		LC_RELEASE_MEM(ws);
+		return ret;
+	}
+
 	snprintf(str, sizeof(str), "%s PK", impl);
 	lc_compare_selftest(ws->pk.pk, tc->pk, LC_DILITHIUM_PUBLICKEYBYTES,
 			    str);
