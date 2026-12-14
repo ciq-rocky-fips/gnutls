@@ -161,6 +161,66 @@ static void test_pbkdf2(gnutls_mac_algorithm_t mac, const char *ikm_hex,
 	gnutls_free(hex.data);
 }
 
+void _gnutls_lib_simulate_error(void);
+void _gnutls_lib_force_operational(void);
+
+/* In the library error state the KDFs must neither run nor output
+ * derived key material; they must fail like the other crypto APIs
+ * (e.g. HMAC) with GNUTLS_E_LIB_IN_ERROR_STATE. */
+static void test_error_state(void)
+{
+	uint8_t ikm[32], salt[32], out[64], sentinel[64];
+	const gnutls_datum_t key = { ikm, sizeof(ikm) };
+	const gnutls_datum_t salt_d = { salt, sizeof(salt) };
+	const gnutls_datum_t info = { (void *)"info", 4 };
+	int ret;
+
+	memset(ikm, 0x0b, sizeof(ikm));
+	memset(salt, 0x01, sizeof(salt));
+	memset(sentinel, 0xA5, sizeof(sentinel));
+
+	_gnutls_lib_simulate_error();
+
+	/* control: HMAC refuses to operate in the error state */
+	memset(out, 0xA5, sizeof(out));
+	ret = gnutls_hmac_fast(GNUTLS_MAC_SHA256, ikm, sizeof(ikm), salt,
+			       sizeof(salt), out);
+	if (ret != GNUTLS_E_LIB_IN_ERROR_STATE)
+		fail("gnutls_hmac_fast: unexpected result in error state: %d\n",
+		     ret);
+
+	memset(out, 0xA5, sizeof(out));
+	ret = gnutls_hkdf_extract(GNUTLS_MAC_SHA256, &key, &salt_d, out);
+	if (ret != GNUTLS_E_LIB_IN_ERROR_STATE)
+		fail("gnutls_hkdf_extract: unexpected result in error state: %d\n",
+		     ret);
+	if (memcmp(out, sentinel, sizeof(out)) != 0)
+		fail("gnutls_hkdf_extract: output written in error state\n");
+
+	memset(out, 0xA5, sizeof(out));
+	ret = gnutls_hkdf_expand(GNUTLS_MAC_SHA256, &key, &info, out, 42);
+	if (ret != GNUTLS_E_LIB_IN_ERROR_STATE)
+		fail("gnutls_hkdf_expand: unexpected result in error state: %d\n",
+		     ret);
+	if (memcmp(out, sentinel, sizeof(out)) != 0)
+		fail("gnutls_hkdf_expand: output written in error state\n");
+
+	memset(out, 0xA5, sizeof(out));
+	ret = gnutls_pbkdf2(GNUTLS_MAC_SHA256, &key, &salt_d, 1000, out, 32);
+	if (ret != GNUTLS_E_LIB_IN_ERROR_STATE)
+		fail("gnutls_pbkdf2: unexpected result in error state: %d\n",
+		     ret);
+	if (memcmp(out, sentinel, sizeof(out)) != 0)
+		fail("gnutls_pbkdf2: output written in error state\n");
+
+	_gnutls_lib_force_operational();
+
+	/* and they work again once the library is operational */
+	ret = gnutls_hkdf_extract(GNUTLS_MAC_SHA256, &key, &salt_d, out);
+	if (ret < 0)
+		fail("gnutls_hkdf_extract failed when operational: %d\n", ret);
+}
+
 void doit(void)
 {
 	assert(gnutls_fips140_context_init(&fips_context) >= 0);
@@ -228,6 +288,8 @@ void doit(void)
 		    "1c4e2a1fb8dd53e1c635518c7dac47e9",
 		    /* FIPS approved */
 		    GNUTLS_FIPS140_OP_APPROVED);
+
+	test_error_state();
 
 	gnutls_fips140_context_deinit(fips_context);
 }
