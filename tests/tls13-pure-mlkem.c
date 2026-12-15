@@ -237,6 +237,9 @@ static void check_ch_groups(const char *name, const unsigned *tls_ids)
  * 0xFFF, which is not reduced modulo q = 3329. */
 struct rewrite_st {
 	unsigned htype; /* 1 = ClientHello, 2 = ServerHello, 0 = none */
+	/* with htype 2: rewrite the selected group of a HelloRetryRequest
+	 * (whose key_share only contains the group) from @from to @to */
+	bool hrr;
 	unsigned from, to;
 	size_t offset, keep, extra;
 	bool corrupt_first;
@@ -299,6 +302,16 @@ static size_t rewrite_record(const uint8_t *in, size_t size, uint8_t *out,
 		return 0;
 	ks_pos = pos;
 	ks_len = get16(&in[pos + 2]);
+
+	if (rewrite.hrr) {
+		if (rewrite.htype != 2 || ks_len != 2 ||
+		    get16(&in[ks_pos + 4]) != rewrite.from)
+			return 0;
+		assert(size <= out_size);
+		memcpy(out, in, size);
+		put16(&out[ks_pos + 4], rewrite.to);
+		return size;
+	}
 
 	/* find the entry for rewrite.from */
 	entry_pos = ks_pos + 4 + (rewrite.htype == 1 ? 2 : 0);
@@ -831,6 +844,20 @@ static const struct test_st tests[] = {
 		       .to = X25519_TLS_ID,
 		       .offset = MLKEM768_CT,
 		       .keep = X25519_SIZE } },
+	/* misbehaving server: HelloRetryRequest for a group for which the
+	 * client already sent a key share (RFC 8446 4.1.4) */
+	{ .name = "HelloRetryRequest for a group already sent",
+	  .cprio = TLS13 ":+GROUP-SECP256R1:+GROUP-MLKEM1024",
+	  .sprio = TLS13 ":+GROUP-MLKEM1024",
+	  .client_flags = GNUTLS_KEY_SHARE_TOP,
+	  .client_err = GNUTLS_E_RECEIVED_ILLEGAL_PARAMETER,
+	  .server_err = GNUTLS_E_AGAIN,
+	  .ks_tls_ids = { SECP256R1_TLS_ID },
+	  .ks_sizes = { 65 },
+	  .rewrite = { .htype = 2,
+		       .hrr = true,
+		       .from = MLKEM1024_TLS_ID,
+		       .to = SECP256R1_TLS_ID } },
 	/* misbehaving server: ML-KEM ciphertext of the wrong length */
 	{ .name = "short MLKEM768 ciphertext",
 	  .cprio = TLS13 ":+GROUP-MLKEM768",

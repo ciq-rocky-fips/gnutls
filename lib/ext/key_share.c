@@ -1050,6 +1050,17 @@ static int key_share_recv_params(gnutls_session_t session, const uint8_t *data,
 					GNUTLS_E_ECC_UNSUPPORTED_CURVE);
 			}
 
+			/* RFC 8446 4.1.4: the HelloRetryRequest must not
+			 * request a group for which we already sent a key
+			 * share in the first ClientHello */
+			if (sent_key_share_has(session, group)) {
+				_gnutls_handshake_log(
+					"EXT[%p]: HRR requests %s for which a key share was already sent\n",
+					session, group->name);
+				return gnutls_assert_val(
+					GNUTLS_E_RECEIVED_ILLEGAL_PARAMETER);
+			}
+
 			_gnutls_session_group_set(session, group);
 
 			return 0;
