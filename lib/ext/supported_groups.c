@@ -105,6 +105,7 @@ static int _gnutls_supported_groups_recv_params(gnutls_session_t session,
 	unsigned tls_id;
 	unsigned min_dh;
 	unsigned j;
+	/* *_hybrid_* also cover the pure KEM groups (e.g., MLKEM768) */
 	int serv_ec_idx, serv_dh_idx,
 		serv_hybrid_idx; /* index in server's priority listing */
 	int cli_ec_pos, cli_dh_pos,
@@ -180,8 +181,8 @@ static int _gnutls_supported_groups_recv_params(gnutls_session_t session,
 								break;
 							serv_ec_idx = j;
 							cli_ec_pos = i;
-						} else if (IS_GROUP_HYBRID(
-								   group)) {
+						} else if (IS_GROUP_HYBRID(group) ||
+							   IS_GROUP_PURE_KEM(group)) {
 							if (serv_hybrid_idx !=
 								    -1 &&
 							    (int)j >
@@ -201,8 +202,8 @@ static int _gnutls_supported_groups_recv_params(gnutls_session_t session,
 								break;
 							cli_ec_pos = i;
 							serv_ec_idx = j;
-						} else if (IS_GROUP_HYBRID(
-								   group)) {
+						} else if (IS_GROUP_HYBRID(group) ||
+							   IS_GROUP_PURE_KEM(group)) {
 							if (cli_hybrid_pos !=
 							    -1)
 								break;
@@ -239,10 +240,10 @@ static int _gnutls_supported_groups_recv_params(gnutls_session_t session,
 			}
 		}
 
-		/* PQC hybrid key exchange groups can only be used in
-		 * TLS 1.3, where no distinction between ECDH and DH
-		 * in the group definitions, and thus only cand_group
-		 * is set here.
+		/* PQC hybrid and pure KEM (e.g., MLKEM768) key exchange
+		 * groups can only be used in TLS 1.3, where no distinction
+		 * between ECDH and DH in the group definitions, and thus
+		 * only cand_group is set here.
 		 */
 		if (serv_hybrid_idx != -1) {
 			if (session->internals.cand_group == NULL ||

@@ -906,6 +906,30 @@ static int client_use_key_share(gnutls_session_t session,
 	return 0;
 }
 
+/* Records that the client sent a key share for @group. */
+static void sent_key_share_add(gnutls_session_t session,
+			       const gnutls_group_entry_st *group)
+{
+	unsigned *size = &session->key.kshare.sent_groups_size;
+
+	if (*size < sizeof(session->key.kshare.sent_groups) /
+			    sizeof(session->key.kshare.sent_groups[0]))
+		session->key.kshare.sent_groups[(*size)++] = group->id;
+}
+
+/* Returns true if the client sent a key share for @group. */
+static bool sent_key_share_has(gnutls_session_t session,
+			       const gnutls_group_entry_st *group)
+{
+	unsigned i;
+
+	for (i = 0; i < session->key.kshare.sent_groups_size; i++) {
+		if (session->key.kshare.sent_groups[i] == group->id)
+			return true;
+	}
+	return false;
+}
+
 static int key_share_recv_params(gnutls_session_t session, const uint8_t *data,
 				 size_t data_size)
 {
@@ -1058,6 +1082,20 @@ static int key_share_recv_params(gnutls_session_t session, const uint8_t *data,
 				GNUTLS_E_ECC_UNSUPPORTED_CURVE);
 		}
 
+		/* RFC 8446 4.2.8: the server must select a group for
+		 * which we sent a key share.  This also matters when a
+		 * group is a component of a hybrid group we sent a share
+		 * for, e.g., MLKEM768 or X25519 when only X25519-MLKEM768
+		 * was sent: the stored component key would otherwise be
+		 * used for it, silently dropping the other component. */
+		if (!sent_key_share_has(session, group)) {
+			_gnutls_handshake_log(
+				"EXT[%p]: received share for %s for which no key share was sent\n",
+				session, group->name);
+			return gnutls_assert_val(
+				GNUTLS_E_RECEIVED_ILLEGAL_PARAMETER);
+		}
+
 		_gnutls_session_group_set(session, group);
 		session->internals.hsk_flags |= HSK_KEY_SHARE_RECEIVED;
 
@@ -1124,6 +1162,8 @@ static int key_share_send_params(gnutls_session_t session,
 	if (session->security_parameters.entity == GNUTLS_CLIENT) {
 		unsigned int length_pos;
 
+		session->key.kshare.sent_groups_size = 0;
+
 		ver = _gnutls_version_max(session);
 		if (unlikely(ver == NULL || ver->key_shares == 0))
 			return 0;
@@ -1150,6 +1190,8 @@ static int key_share_send_params(gnutls_session_t session,
 					GNUTLS_E_NO_COMMON_KEY_SHARE);
 			if (ret < 0)
 				return gnutls_assert_val(ret);
+
+			sent_key_share_add(session, group);
 		} else {
 			const gnutls_group_entry_st *selected_groups[3] = {
 				NULL,
@@ -1196,6 +1238,7 @@ static int key_share_send_params(gnutls_session_t session,
 				if (ret < 0)
 					return gnutls_assert_val(ret);
 
+				sent_key_share_add(session, group);
 				generated++;
 
 				if (generated >= max_groups)

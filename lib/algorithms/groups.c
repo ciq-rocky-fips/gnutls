@@ -179,7 +179,9 @@ static const gnutls_group_entry_st supported_groups[] = {
 		.pk = GNUTLS_PK_MLKEM768,
 		.pubkey_size = MLKEM768_PUBKEY_SIZE,
 		.ciphertext_size = MLKEM768_CIPHERTEXT_SIZE,
-		/* absense of .tls_id means that this group alone cannot be used in TLS */
+		/* pure ML-KEM key exchange in TLS 1.3, draft-ietf-tls-mlkem;
+		 * also used as a component of the hybrid groups below */
+		.tls_id = 0x0201,
 	},
 	{
 		.name = "MLKEM1024",
@@ -187,7 +189,9 @@ static const gnutls_group_entry_st supported_groups[] = {
 		.pk = GNUTLS_PK_MLKEM1024,
 		.pubkey_size = MLKEM1024_PUBKEY_SIZE,
 		.ciphertext_size = MLKEM1024_CIPHERTEXT_SIZE,
-		/* absense of .tls_id means that this group alone cannot be used in TLS */
+		/* pure ML-KEM key exchange in TLS 1.3, draft-ietf-tls-mlkem;
+		 * also used as a component of the hybrid groups below */
+		.tls_id = 0x0202,
 	},
 #endif
 #ifdef HAVE_LEANCRYPTO

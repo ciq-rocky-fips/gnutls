@@ -2685,6 +2685,83 @@ static void add_hybrid(gnutls_priority_t priority_cache)
 	}
 }
 
+/* Returns the position of @ge in the configured group list, or -1. */
+static int configured_group_pos(gnutls_priority_t priority_cache,
+				const gnutls_group_entry_st *ge)
+{
+	unsigned i;
+
+	for (i = 0; i < priority_cache->_supported_ecc.num_priorities; i++) {
+		if (priority_cache->_supported_ecc.priorities[i] == ge->id)
+			return i;
+	}
+	return -1;
+}
+
+/* Adds the pure (non-hybrid) KEM groups, e.g., MLKEM768, which can
+ * only be used in TLS 1.3.
+ *
+ * Unlike the groups added by the other add_*() functions, which are
+ * added type by type, the pure KEM groups follow the configured group
+ * order: each one is inserted right after the last group already in
+ * the list that is configured before it (or at the start of the list
+ * if there is none), so that every group configured before a pure KEM
+ * group is also preferred over it.  This must be called after all the
+ * other groups have been added.
+ *
+ * When the other groups are themselves in the configured order, the
+ * pure KEM groups therefore end up exactly at their configured
+ * positions.  But the type by type addition places the hybrid groups
+ * first and, when both are configured, groups the EC and the FFDHE
+ * groups by type (e.g., with TLS 1.2 key exchanges enabled the EC
+ * groups precede the FFDHE groups, so with the configuration
+ * FFDHE3072:MLKEM768:X25519 the list is X25519, FFDHE3072).  Then no
+ * position may satisfy the configured order relative to all of them;
+ * the pure KEM group is never placed ahead of a group configured
+ * before it (X25519, FFDHE3072, MLKEM768).
+ */
+static void add_kem(gnutls_priority_t priority_cache)
+{
+	const gnutls_group_entry_st *ge;
+	unsigned i, j, pos;
+
+	for (i = 0; i < priority_cache->_supported_ecc.num_priorities; i++) {
+		ge = _gnutls_id_to_group(
+			priority_cache->_supported_ecc.priorities[i]);
+		if (ge == NULL || !IS_GROUP_PURE_KEM(ge))
+			continue;
+
+		if (priority_cache->groups.size >=
+		    sizeof(priority_cache->groups.entry) /
+			    sizeof(priority_cache->groups.entry[0]))
+			break;
+
+		/* skip duplicates in the configured list */
+		for (j = 0; j < priority_cache->groups.size; j++) {
+			if (priority_cache->groups.entry[j] == ge)
+				break;
+		}
+		if (j < priority_cache->groups.size)
+			continue;
+
+		pos = 0;
+		for (j = 0; j < priority_cache->groups.size; j++) {
+			int cpos = configured_group_pos(
+				priority_cache, priority_cache->groups.entry[j]);
+
+			if (cpos >= 0 && (unsigned)cpos < i)
+				pos = j + 1;
+		}
+
+		memmove(&priority_cache->groups.entry[pos + 1],
+			&priority_cache->groups.entry[pos],
+			(priority_cache->groups.size - pos) *
+				sizeof(priority_cache->groups.entry[0]));
+		priority_cache->groups.entry[pos] = ge;
+		priority_cache->groups.size++;
+	}
+}
+
 /* This function was originally precalculating ciphersuite-specific items, however
  * it has now extended to much more than that. It provides a consistency check to
  * set parameters, and in cases it applies policy specific items.
@@ -2696,6 +2773,8 @@ static int set_ciphersuite_list(gnutls_priority_t priority_cache)
 	const gnutls_sign_entry_st *se;
 	unsigned have_ec = 0;
 	unsigned have_dh = 0;
+	/* set once TLS 1.3 ciphersuites are present (and the hybrid
+	 * groups have been added), see add_hybrid() and add_kem() */
 	unsigned have_hybrid = 0;
 	unsigned tls_sig_sem = 0;
 	const version_entry_st *tlsmax = NULL, *vers;
@@ -2974,6 +3053,13 @@ static int set_ciphersuite_list(gnutls_priority_t priority_cache)
 			}
 		}
 	}
+
+	/* Pure KEM groups can only be used in TLS 1.3, so they are only
+	 * added when TLS 1.3 is enabled and TLS 1.3 ciphersuites are
+	 * present (have_hybrid); add them last so that they can be placed
+	 * according to the configured order. */
+	if (have_tls13 && have_hybrid)
+		add_kem(priority_cache);
 
 	for (i = 0; i < priority_cache->_sign_algo.num_priorities; i++) {
 		se = _gnutls_sign_to_entry(

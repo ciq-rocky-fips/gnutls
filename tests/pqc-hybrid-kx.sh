@@ -114,10 +114,11 @@ for group in X25519-KYBER768 SECP256R1-MLKEM768 SECP384R1-MLKEM1024 X25519-MLKEM
     done
 done
 
-# KEM based groups cannot be used standalone
+# KEM based groups without a TLS codepoint (KYBER768) cannot be used
+# standalone; the pure ML-KEM groups (MLKEM768, MLKEM1024) can
 for group in KYBER768 MLKEM768 MLKEM1024; do
     if ! "${CLI}" --list | grep "^Groups: .*GROUP-$group.*" >/dev/null; then
-	"$group is not supported, skipping"
+	echo "$group is not supported, skipping"
 	continue
     fi
 
@@ -131,9 +132,19 @@ for group in KYBER768 MLKEM768 MLKEM1024; do
     kill ${PID}
     wait
 
-    if test $rc -eq 0; then
-	fail '' 'Handshake succeeded with a standalone KEM group'
-    fi
+    case "$group" in
+    MLKEM768 | MLKEM1024)
+	if test $rc -ne 0; then
+	    fail '' "Handshake failed with the pure ML-KEM group $group"
+	fi
+	grep -- "- Description: (TLS1.3-X.509)-(KEM-$group)-(ECDSA-SECP256R1-SHA256)-(AES-256-GCM)" "$testdir/cli.log" || { echo "unexpected handshake description"; cat "$testdir/cli.log"; exit 1; }
+	;;
+    *)
+	if test $rc -eq 0; then
+	    fail '' 'Handshake succeeded with a standalone KEM group'
+	fi
+	;;
+    esac
 done
 
 # Check if disabling a curve will also disables hybrid groups with it

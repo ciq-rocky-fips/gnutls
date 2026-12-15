@@ -595,6 +595,11 @@ struct gnutls_key_st {
 		gnutls_pk_params_st ecdhx_params;
 		gnutls_pk_params_st dh_params;
 		gnutls_pk_params_st kem_params;
+		/* Client side: the groups for which a key share was sent in
+		 * the latest ClientHello (at most 3, GNUTLS_KEY_SHARE_TOP3);
+		 * the server must select one of them (RFC 8446 4.2.8). */
+		gnutls_group_t sent_groups[3];
+		unsigned sent_groups_size;
 	} kshare;
 
 	/* The union contents depend on the negotiated protocol.

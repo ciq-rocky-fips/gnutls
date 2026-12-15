@@ -76,6 +76,12 @@
 
 #define IS_GROUP_HYBRID(group) ((group)->ids[0] != GNUTLS_GROUP_INVALID)
 
+/* A non-hybrid KEM group usable on its own in TLS 1.3 (e.g., MLKEM768).
+ * KEM groups without a TLS codepoint are only hybrid components. */
+#define IS_GROUP_PURE_KEM(group)                           \
+	(!IS_GROUP_HYBRID(group) && IS_KEM((group)->pk) && \
+	 (group)->tls_id != 0)
+
 #define SIG_SEM_PRE_TLS12 (1 << 1)
 #define SIG_SEM_TLS13 (1 << 2)
 #define SIG_SEM_DEFAULT (SIG_SEM_PRE_TLS12 | SIG_SEM_TLS13)
