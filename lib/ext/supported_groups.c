@@ -286,32 +286,65 @@ static int _gnutls_supported_groups_send_params(gnutls_session_t session,
 
 	/* this extension is only being sent on client side */
 	if (session->security_parameters.entity == GNUTLS_CLIENT) {
+		const version_entry_st *max = _gnutls_version_max(session);
+		/* The KEM based (hybrid and pure) groups can only be
+		 * used in TLS 1.3; do not advertise them if this session
+		 * cannot negotiate TLS 1.3, e.g., in DTLS, or with
+		 * TLS 1.2 as the highest version, even if the priorities
+		 * enable TLS 1.3 for other sessions (e.g., the system
+		 * wide policy enabling both TLS 1.3 and DTLS 1.2). */
+		bool tls13 = max != NULL && max->tls13_sem;
+		unsigned length_pos, n = 0;
+
 		len = session->internals.priorities->groups.size;
+
+		/* If only KEM based groups are enabled, send them anyway,
+		 * as before: without the extension the server would
+		 * assume any (EC)DHE group, and fail the handshake. */
+		if (!tls13) {
+			for (i = 0; i < len; i++) {
+				const gnutls_group_entry_st *group =
+					session->internals.priorities->groups
+						.entry[i];
+
+				if (!IS_GROUP_HYBRID(group) &&
+				    !IS_GROUP_PURE_KEM(group))
+					break;
+			}
+			if (i == len)
+				tls13 = true;
+		}
+
 		if (len > 0) {
-			ret = _gnutls_buffer_append_prefix(extdata, 16,
-							   len * 2);
+			length_pos = extdata->length;
+			ret = _gnutls_buffer_append_prefix(extdata, 16, 0);
 			if (ret < 0)
 				return gnutls_assert_val(ret);
 
 			for (i = 0; i < len; i++) {
-				p = session->internals.priorities->groups
-					    .entry[i]
-					    ->tls_id;
+				const gnutls_group_entry_st *group =
+					session->internals.priorities->groups
+						.entry[i];
+
+				if (!tls13 && (IS_GROUP_HYBRID(group) ||
+					       IS_GROUP_PURE_KEM(group)))
+					continue;
+
+				p = group->tls_id;
 
 				_gnutls_handshake_log(
 					"EXT[%p]: Sent group %s (0x%x)\n",
-					session,
-					session->internals.priorities->groups
-						.entry[i]
-						->name,
-					(unsigned)p);
+					session, group->name, (unsigned)p);
 
 				ret = _gnutls_buffer_append_prefix(extdata, 16,
 								   p);
 				if (ret < 0)
 					return gnutls_assert_val(ret);
+				n++;
 			}
-			return (len + 1) * 2;
+
+			_gnutls_write_uint16(n * 2, &extdata->data[length_pos]);
+			return (n + 1) * 2;
 		}
 	}
 
