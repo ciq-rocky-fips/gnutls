@@ -42,7 +42,10 @@
  *  - that the pure groups follow the configured group order, with
  *    client and with server precedence, and with FFDHE groups;
  *  - HelloRetryRequest into and away from a pure ML-KEM group;
- *  - that TLS 1.2 neither uses nor advertises them;
+ *  - that TLS 1.2 neither uses nor advertises them, nor the hybrid
+ *    ML-KEM groups, and that a DTLS ClientHello does not list them
+ *    even when TLS 1.3 is also enabled, unless only KEM based groups
+ *    are enabled;
  *  - that a handshake without a common group fails as expected;
  *  - session resumption (PSK with (EC)DHE key exchange) with a pure
  *    ML-KEM group;
@@ -112,6 +115,8 @@ static int client_hook(gnutls_session_t session, unsigned int htype,
 
 /* Finds extension @type in the ClientHello body @ch (without the
  * handshake header); returns its data or NULL. */
+static bool ch_dtls; /* the ClientHello is a DTLS one (with a cookie) */
+
 static const uint8_t *ch_find_ext(const gnutls_datum_t *ch, unsigned type,
 				  size_t *ext_size)
 {
@@ -127,6 +132,13 @@ static const uint8_t *ch_find_ext(const gnutls_datum_t *ch, unsigned type,
 	if ((size_t)(end - p) < len + 2)
 		return NULL;
 	p += len;
+	/* DTLS: cookie */
+	if (ch_dtls) {
+		len = *p++;
+		if ((size_t)(end - p) < len + 2)
+			return NULL;
+		p += len;
+	}
 	/* cipher_suites */
 	len = (p[0] << 8) | p[1];
 	p += 2;
@@ -446,6 +458,7 @@ static void check_desc(const char *name, gnutls_session_t session,
 
 static void reset(void)
 {
+	ch_dtls = false;
 	hrr_seen = false;
 	rewritten = false;
 	memset(&rewrite, 0, sizeof(rewrite));
@@ -624,6 +637,70 @@ static void try_resumption(void)
 	gnutls_certificate_free_credentials(ccred);
 }
 
+/* Checks the supported_groups extension of the first ClientHello sent
+ * by a client with @prio and session @flags (e.g., GNUTLS_DATAGRAM).
+ * Only the client's first flight is needed. */
+static void try_client_hello(const char *name, unsigned flags,
+			     const char *prio, const unsigned *groups)
+{
+	gnutls_certificate_credentials_t ccred;
+	gnutls_session_t client;
+	int ret;
+
+	success("Running %s\n", name);
+
+	reset();
+	ch_dtls = (flags & GNUTLS_DATAGRAM) != 0;
+
+	assert(gnutls_certificate_allocate_credentials(&ccred) >= 0);
+	init_session(&client, GNUTLS_CLIENT | GNUTLS_NONBLOCK | flags, ccred,
+		     prio);
+	gnutls_transport_set_pull_timeout_function(client,
+						   client_pull_timeout_func);
+
+	side = "client";
+	ret = gnutls_handshake(client);
+	side = "";
+	if (ret != GNUTLS_E_AGAIN)
+		fail("%s: unexpected handshake result %d\n", name, ret);
+	if (client_hello.data == NULL)
+		fail("%s: no ClientHello sent\n", name);
+
+	check_ch_groups(name, groups);
+
+	gnutls_deinit(client);
+	gnutls_certificate_free_credentials(ccred);
+	reset_buffers();
+}
+
+static void try_client_hellos(void)
+{
+	static const unsigned secp256r1[] = { SECP256R1_TLS_ID, 0 };
+	static const unsigned hybrid[] = { X25519_MLKEM768_TLS_ID, 0 };
+
+	/* DTLS cannot use the KEM based (hybrid and pure) groups, as
+	 * there is no DTLS 1.3. With priorities that enable TLS 1.3
+	 * together with DTLS 1.2 (as the system wide crypto policies
+	 * do), a DTLS ClientHello must not list them. */
+	try_client_hello("DTLS ClientHello with TLS 1.3 also enabled",
+			 GNUTLS_DATAGRAM,
+			 "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:"
+			 "+VERS-DTLS1.2:-GROUP-ALL:+GROUP-X25519-MLKEM768:"
+			 "+GROUP-MLKEM768:+GROUP-SECP256R1",
+			 secp256r1);
+
+	/* If only KEM based groups are enabled, they are still sent,
+	 * as without the extension the server would assume any (EC)DHE
+	 * group and the handshake would fail. */
+	try_client_hello("TLS 1.2 ClientHello with only a hybrid group", 0,
+			 TLS12 ":+GROUP-X25519-MLKEM768", hybrid);
+	try_client_hello("DTLS ClientHello with only a hybrid group",
+			 GNUTLS_DATAGRAM,
+			 "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-DTLS1.2:"
+			 "-GROUP-ALL:+GROUP-X25519-MLKEM768",
+			 hybrid);
+}
+
 static const struct test_st tests[] = {
 	{ .name = "MLKEM768",
 	  .cprio = TLS13 ":+GROUP-MLKEM768",
@@ -712,6 +789,14 @@ static const struct test_st tests[] = {
 	{ .name = "TLS 1.2 ignores MLKEM768",
 	  .cprio = TLS12 ":+GROUP-MLKEM768:+GROUP-SECP256R1",
 	  .sprio = TLS12 ":+GROUP-MLKEM768:+GROUP-SECP256R1",
+	  .group = "SECP256R1",
+	  .groups = { SECP256R1_TLS_ID } },
+	/* nor the hybrid groups */
+	{ .name = "TLS 1.2 does not advertise the hybrid groups",
+	  .cprio = TLS12
+	  ":+GROUP-X25519-MLKEM768:+GROUP-SECP256R1-MLKEM768:+GROUP-SECP256R1",
+	  .sprio = TLS12
+	  ":+GROUP-X25519-MLKEM768:+GROUP-SECP256R1-MLKEM768:+GROUP-SECP256R1",
 	  .group = "SECP256R1",
 	  .groups = { SECP256R1_TLS_ID } },
 	/* no common group */
@@ -822,6 +907,7 @@ void doit(void)
 		try(&tests[i]);
 
 	try_resumption();
+	try_client_hellos();
 
 	gnutls_fips140_context_deinit(fips_context);
 	gnutls_free(client_hello.data);
