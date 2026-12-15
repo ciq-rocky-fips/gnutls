@@ -102,8 +102,10 @@ static bool is_fips_hybrid_aux_component(const gnutls_group_entry_st *parent,
  * derivation do not mark the whole hybrid key exchange as
  * non-approved.  An error state in the temporary context is forwarded
  * to the caller's context, subject to the usual state transition
- * rules (i.e., the same outcome as if the operation had been run
- * directly in the caller's context). */
+ * rules; as these only allow the error state to be entered from the
+ * initial state, it is not forwarded once the ML-KEM component has
+ * marked the caller's context approved.  The handshake fails in that
+ * case anyway, as @func returns an error. */
 static int key_share_single(gnutls_session_t session,
 			    const gnutls_group_entry_st *parent,
 			    const gnutls_group_entry_st *group,
