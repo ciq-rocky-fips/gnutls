@@ -942,6 +942,11 @@ static int _wrap_nettle_pk_encaps(gnutls_pk_algorithm_t algo,
 {
 	int ret;
 
+	/* No key establishment and no shared secret output while the
+	 * library is in the error state, as for the other public key
+	 * operations. */
+	FAIL_IF_LIB_ERROR;
+
 	switch (algo) {
 	case GNUTLS_PK_MLKEM768:
 	case GNUTLS_PK_MLKEM1024:
@@ -967,6 +972,11 @@ static int _wrap_nettle_pk_decaps(gnutls_pk_algorithm_t algo,
 				  const gnutls_datum_t *priv)
 {
 	int ret;
+
+	/* No key establishment and no shared secret output while the
+	 * library is in the error state, as for the other public key
+	 * operations. */
+	FAIL_IF_LIB_ERROR;
 
 	switch (algo) {
 	case GNUTLS_PK_MLKEM768:
